@@ -47,10 +47,37 @@ class AutoCrop {
   List<BoardFit> _recent = [];
   double _lastGood = 0;
 
+  /// The crop held when the board was last lost, searched again before falling back to the whole frame.
+  Roi? _lastCrop;
+  int _search = 0;
+
   void reset() {
     roi = null;
     _anchor = null;
     _recent = [];
+    _lastCrop = null;
+  }
+
+  void _lose() {
+    final last = roi;
+    reset();
+    _lastCrop = last;
+  }
+
+  /// The region to read next: the crop while the board is held. Once it is lost, the old crop, the old crop
+  /// enlarged by half, and the whole frame (null) in turn, so a hand or a small bump of the phone does not
+  /// drop the search to the whole frame, where a board seen from low down is too small to find.
+  Roi? searchRoi() {
+    if (roi != null || _lastCrop == null) return roi;
+    final c = _lastCrop!;
+    switch (_search++ % 3) {
+      case 0:
+        return c;
+      case 1:
+        return Roi(c.x - c.width / 4, c.y - c.height / 4, 1.5 * c.width, 1.5 * c.height);
+      default:
+        return null;
+    }
   }
 
   /// While looking for the board, the crop to read the same frame again in; null otherwise.
@@ -70,7 +97,7 @@ class AutoCrop {
       return false;
     }
     if (!good) {
-      if (now - _lastGood > lostMs) reset();
+      if (now - _lastGood > lostMs) _lose();
       return false;
     }
     _lastGood = now;

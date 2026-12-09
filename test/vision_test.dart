@@ -63,6 +63,35 @@ void main() {
     }
   });
 
+  test('AutoCrop searches the lost crop before the whole frame', () {
+    final crop = AutoCrop();
+    final good = BoardFit([
+      [400, 300],
+      [800, 300],
+      [850, 600],
+      [350, 600]
+    ], 64, 0.2);
+    final bad = BoardFit(good.corners, 64, 3.0);
+    expect(crop.searchRoi(), isNull);
+    crop.update(good, 1280, 720, 0);
+    final held = crop.roi!;
+    expect(crop.searchRoi(), same(held));
+    crop.update(bad, 1280, 720, 1000);
+    expect(crop.roi, same(held));
+    crop.update(bad, 1280, 720, 4000);
+    expect(crop.roi, isNull);
+    expect(crop.searchRoi(), same(held));
+    final wide = crop.searchRoi()!;
+    expect(wide.width, closeTo(1.5 * held.width, 1e-9));
+    expect(wide.x + wide.width / 2, closeTo(held.x + held.width / 2, 1e-9));
+    expect(crop.searchRoi(), isNull);
+    expect(crop.searchRoi(), same(held));
+    crop.update(good, 1280, 720, 5000);
+    expect(crop.roi, isNotNull);
+    crop.reset();
+    expect(crop.searchRoi(), isNull);
+  });
+
   test('makePgn matches', () {
     for (final g in golden('pgn') as List) {
       final game = Game(

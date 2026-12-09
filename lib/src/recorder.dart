@@ -213,7 +213,7 @@ class ChessRecorder {
     final auto = _roi == null && detector.locates;
     final resetsBefore = _resets;
     final workerMs = <double>[];
-    var detection = await detector.detect(frame, auto ? _autoCrop.roi : _roi);
+    var detection = await detector.detect(frame, auto ? _autoCrop.searchRoi() : _roi);
     workerMs.add(detector.lastMs);
     if (_resets != resetsBefore) return;
     final proposed = auto ? _autoCrop.propose(detection.board, width, height) : null;
