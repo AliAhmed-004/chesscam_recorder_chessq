@@ -5,6 +5,7 @@ library;
 export 'src/chess/game_board.dart' show GameBoard, makeBoard, parseMoveText;
 export 'src/constants.dart' show startFen, modelSize;
 export 'src/flutter/camera.dart' show cameraFrameFromImage, uprightRotation;
+export 'src/flutter/game_log.dart' show GameLog, readGameLog, LogRecord, LogFrame, LogGame, argmaxBoard;
 export 'src/flutter/frame.dart' show CameraFrame, frameToModelInput, rgbaToModelInput;
 export 'src/flutter/model.dart' show ChessModel, Detector, RecorderException;
 export 'src/game.dart' show newGame, makePgn;

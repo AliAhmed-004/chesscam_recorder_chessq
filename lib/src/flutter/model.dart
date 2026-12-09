@@ -49,6 +49,10 @@ class ChessModel implements Detector {
   /// Of [lastMs], the time spent turning the camera frame into the model's input.
   double lastConvertMs = 0;
 
+  /// Whether to send back the 320x320 image the model read with each detection (for debug views). Costs a copy of
+  /// 400 KB a read.
+  bool keepInput = false;
+
   /// The input tensor's type, e.g. uint8 or float32, as the model file declares it.
   final String inputType;
 
@@ -108,13 +112,13 @@ class ChessModel implements Detector {
     final id = _nextId++;
     final completer = Completer<_WorkerResult>();
     _pending[id] = completer;
-    _send.send(_WorkerRequest(id, frame, roi));
+    _send.send(_WorkerRequest(id, frame, roi, null, keepInput));
     final r = await completer.future;
     if (r.error != null) throw RecorderException('detection-failed', r.error!);
     lastMs = r.ms;
     lastConvertMs = r.convertMs;
     final rect = roi ?? Roi(0, 0, frame.uprightWidth.toDouble(), frame.uprightHeight.toDouble());
-    return toDetection(ModelOutputs(r.probs!, r.centroids, r.positions), rect);
+    return toDetection(ModelOutputs(r.probs!, r.centroids, r.positions), rect, input: r.input);
   }
 
   /// Runs the model on model input that is already prepared (320x320 RGBA), e.g. to compare with the original library
@@ -143,7 +147,8 @@ class _WorkerRequest {
   final CameraFrame? frame;
   final Roi? roi;
   final Uint8List? rgba;
-  const _WorkerRequest(this.id, this.frame, this.roi, [this.rgba]);
+  final bool keepInput;
+  const _WorkerRequest(this.id, this.frame, this.roi, [this.rgba, this.keepInput = false]);
 }
 
 class _WorkerResult {
@@ -152,7 +157,9 @@ class _WorkerResult {
   final String? error;
   final double ms;
   final double convertMs;
-  const _WorkerResult(this.id, this.probs, this.centroids, this.positions, this.error, this.ms, [this.convertMs = 0]);
+  final Uint8List? input;
+  const _WorkerResult(this.id, this.probs, this.centroids, this.positions, this.error, this.ms,
+      [this.convertMs = 0, this.input]);
 }
 
 const int _numProbs = 64 * 13;
@@ -248,7 +255,8 @@ Future<void> _worker(List<Object> args) async {
       final rgba = req.rgba ?? frameToModelInput(req.frame!, req.roi);
       final convertMs = sw.elapsedMicroseconds / 1000;
       final (probs, centroids, positions) = sort(run(rgba));
-      results!.send(_WorkerResult(req.id, probs, centroids, positions, null, sw.elapsedMicroseconds / 1000, convertMs));
+      results!.send(_WorkerResult(req.id, probs, centroids, positions, null, sw.elapsedMicroseconds / 1000, convertMs,
+          req.keepInput ? rgba : null));
     } catch (e) {
       results!.send(_WorkerResult(req.id, null, null, null, '$e', sw.elapsedMicroseconds / 1000));
     }

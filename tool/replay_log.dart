@@ -1,0 +1,61 @@
+// Replays a game log from the app (GameLog) through the tracker, and shows where the model's reading and the
+// recorded game part ways. Usage: dart run tool/replay_log.dart <log file> [--every N]
+import 'dart:io';
+
+import 'package:chesscam_recorder/src/chess/game_board.dart';
+import 'package:chesscam_recorder/src/constants.dart';
+import 'package:chesscam_recorder/src/flutter/game_log.dart';
+import 'package:chesscam_recorder/src/vision/beam_tracker.dart';
+import 'package:chesscam_recorder/src/vision/detection.dart';
+
+String boardOnly(String fen) => fen.split(' ').first;
+
+// Squares where two FEN boards differ, by name
+List<String> diff(String a, String b) {
+  List<String> expand(String board) => board
+      .split('/')
+      .map((r) => r.replaceAllMapped(RegExp(r'\d'), (m) => '.' * int.parse(m[0]!)))
+      .join()
+      .split('');
+  final x = expand(a), y = expand(b);
+  final out = <String>[];
+  for (var i = 0; i < 64; i++) {
+    if (x[i] != y[i]) out.add('${'abcdefgh'[i % 8]}${8 - i ~/ 8}:${y[i]}→${x[i]}');
+  }
+  return out;
+}
+
+void main(List<String> args) {
+  final records = readGameLog(File(args[0]).readAsBytesSync());
+  final everyIndex = args.indexOf('--every');
+  final every = everyIndex >= 0 ? int.parse(args[everyIndex + 1]) : 20;
+  final frames = records.whereType<LogFrame>().toList();
+  final games = records.whereType<LogGame>().toList();
+  stdout.writeln('${frames.length} reads (${frames.where((f) => f.used).length} used), ${games.length} game updates');
+  if (frames.isNotEmpty) {
+    final secs = (frames.last.clock - frames.first.clock) / 1000;
+    stdout.writeln('${secs.toStringAsFixed(0)} s, ${(frames.length / secs).toStringAsFixed(1)} reads/s');
+  }
+
+  final tracker = BeamTracker();
+  var game = const TrackedGame(start: startFen, moves: '');
+  var n = 0;
+  for (final f in frames) {
+    if (!f.used) continue;
+    final shown = tracker.update(toUpdate(f.probs), f.clock, game);
+    if (shown != null) {
+      game = TrackedGame(start: startFen, moves: shown.board.moves);
+      stdout.writeln('[${(f.clock / 1000).toStringAsFixed(1)}s] ${shown.board.moves.split(' ').reversed.take(3).toList().reversed.join(' ')}');
+    }
+    if (n++ % every == 0) {
+      final seen = argmaxBoard(f.probs);
+      final expected = boardOnly(makeBoard(moves: game.moves, start: startFen).fen);
+      final d = diff(seen, expected);
+      stdout.writeln('   ${(f.clock / 1000).toStringAsFixed(1)}s model differs from game on ${d.length} squares'
+          '${d.isEmpty ? '' : ': ${d.take(8).join(' ')}'} · beam ${tracker.historyCount}'
+          '${f.sigma == null ? '' : ' · fit ${f.inliers}/64 σ${f.sigma!.toStringAsFixed(2)}'}');
+    }
+  }
+  stdout.writeln('\nFinal: ${game.moves}');
+  if (games.isNotEmpty) stdout.writeln('App:   ${games.last.moves}');
+}

@@ -61,6 +61,9 @@ class ChessRecorder {
   /// Timing of each read.
   void Function(FrameStats stats)? onStats;
 
+  /// Every read, with whether its pieces were used for moves and the recording clock (ms) it was read at.
+  void Function(Detection detection, bool used, double clock)? onDetect;
+
   Roi? _roi;
   Game _game;
   BeamTracker _tracker = BeamTracker();
@@ -97,6 +100,7 @@ class ChessRecorder {
     this.onOrientation,
     this.onError,
     this.onStats,
+    this.onDetect,
     @visibleForTesting double Function()? clock,
   })  : _roi = roi,
         _game = newGame(start),
@@ -247,6 +251,7 @@ class ChessRecorder {
         onOrientation?.call(orientation);
       }
     }
+    onDetect?.call(detection, useRead, clock);
     if (!useRead) {
       onStats?.call(FrameStats(workerMs, 0, _tracker.historyCount, false));
       return;

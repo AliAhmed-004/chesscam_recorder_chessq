@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import '../constants.dart';
 import '../types.dart';
@@ -15,7 +16,16 @@ class Detection {
   /// The board fitted to the square positions (models that give them), else null.
   final BoardFit? board;
 
-  const Detection(this.update, this.direction, this.board);
+  /// The model's raw probabilities (64 x 13, FEN square order, [classSymbols] order), for logging and replays.
+  final List<double>? probs;
+
+  /// The 320x320 RGBA image the model read, when the model was asked to keep it (debug views).
+  final Uint8List? input;
+
+  /// The region of the frame that was read, in upright frame pixels.
+  final Roi? rect;
+
+  const Detection(this.update, this.direction, this.board, {this.probs, this.input, this.rect});
 }
 
 /// The model's raw outputs for one frame.
@@ -79,8 +89,11 @@ List<CornerName> getOrientation(List<double> direction) {
 }
 
 /// Turns raw model outputs from a read of [rect] into a detection.
-Detection toDetection(ModelOutputs out, Roi rect) => Detection(
+Detection toDetection(ModelOutputs out, Roi rect, {Uint8List? input}) => Detection(
       toUpdate(out.probs),
       out.centroids == null ? null : toDirection(out.centroids!, rect.width, rect.height),
       out.positions == null ? null : fitBoard(out.positions!, rect),
+      probs: out.probs,
+      input: input,
+      rect: rect,
     );
