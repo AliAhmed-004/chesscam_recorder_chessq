@@ -46,6 +46,9 @@ class ChessModel implements Detector {
   @override
   double lastMs = 0;
 
+  /// Of [lastMs], the time spent turning the camera frame into the model's input.
+  double lastConvertMs = 0;
+
   /// The input tensor's type, e.g. uint8 or float32, as the model file declares it.
   final String inputType;
 
@@ -109,6 +112,7 @@ class ChessModel implements Detector {
     final r = await completer.future;
     if (r.error != null) throw RecorderException('detection-failed', r.error!);
     lastMs = r.ms;
+    lastConvertMs = r.convertMs;
     final rect = roi ?? Roi(0, 0, frame.uprightWidth.toDouble(), frame.uprightHeight.toDouble());
     return toDetection(ModelOutputs(r.probs!, r.centroids, r.positions), rect);
   }
@@ -147,7 +151,8 @@ class _WorkerResult {
   final Float32List? probs, centroids, positions;
   final String? error;
   final double ms;
-  const _WorkerResult(this.id, this.probs, this.centroids, this.positions, this.error, this.ms);
+  final double convertMs;
+  const _WorkerResult(this.id, this.probs, this.centroids, this.positions, this.error, this.ms, [this.convertMs = 0]);
 }
 
 const int _numProbs = 64 * 13;
@@ -241,8 +246,9 @@ Future<void> _worker(List<Object> args) async {
     final sw = Stopwatch()..start();
     try {
       final rgba = req.rgba ?? frameToModelInput(req.frame!, req.roi);
+      final convertMs = sw.elapsedMicroseconds / 1000;
       final (probs, centroids, positions) = sort(run(rgba));
-      results!.send(_WorkerResult(req.id, probs, centroids, positions, null, sw.elapsedMicroseconds / 1000));
+      results!.send(_WorkerResult(req.id, probs, centroids, positions, null, sw.elapsedMicroseconds / 1000, convertMs));
     } catch (e) {
       results!.send(_WorkerResult(req.id, null, null, null, '$e', sw.elapsedMicroseconds / 1000));
     }

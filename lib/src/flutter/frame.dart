@@ -37,64 +37,73 @@ class CameraFrame {
 
 /// The model's input from a frame: [roi] of the upright frame (the whole frame when null) scaled to
 /// [modelSize]x[modelSize] RGBA, with black outside the frame, as the original library draws it on a canvas.
-/// Downscaling averages a grid of samples per output pixel, close to the browser's high-quality smoothing.
-Uint8List frameToModelInput(CameraFrame f, Roi? roi, {int size = modelSize}) {
+/// Downscaling averages up to [maxSamples]x[maxSamples] samples per output pixel, close to the browser's high-quality
+/// smoothing. Integer maths with the sample positions worked out once per frame, as this runs on every read.
+Uint8List frameToModelInput(CameraFrame f, Roi? roi, {int size = modelSize, int maxSamples = 2}) {
   final out = Uint8List(size * size * 4);
-  final uw = f.uprightWidth.toDouble(), uh = f.uprightHeight.toDouble();
-  final r = roi ?? Roi(0, 0, uw, uh);
+  final uw = f.uprightWidth, uh = f.uprightHeight;
+  final r = roi ?? Roi(0, 0, uw.toDouble(), uh.toDouble());
   final sx = r.width / size, sy = r.height / size;
-  // Samples per output pixel on each axis: enough to cover the source pixels it spans
-  final nx = math.max(1, math.min(4, sx.ceil())), ny = math.max(1, math.min(4, sy.ceil()));
+  final nx = math.max(1, math.min(maxSamples, sx.ceil())), ny = math.max(1, math.min(maxSamples, sy.ceil()));
+  // Upright sample coordinates for each output column and row, -1 outside the frame
+  final xs = Int32List(size * nx), ys = Int32List(size * ny);
+  for (var o = 0; o < size; o++) {
+    for (var i = 0; i < nx; i++) {
+      final x = (r.x + (o + (i + 0.5) / nx) * sx).floor();
+      xs[o * nx + i] = (x < 0 || x >= uw) ? -1 : x;
+    }
+    for (var j = 0; j < ny; j++) {
+      final y = (r.y + (o + (j + 0.5) / ny) * sy).floor();
+      ys[o * ny + j] = (y < 0 || y >= uh) ? -1 : y;
+    }
+  }
   final w = f.width, h = f.height;
   final yPlane = f.y, uPlane = f.u, vPlane = f.v;
   final yStride = f.yRowStride, uvStride = f.uvRowStride, uvPix = f.uvPixelStride;
   final rot = f.rotation;
-  final uwi = f.uprightWidth, uhi = f.uprightHeight;
+  final count = nx * ny;
+  final half = count >> 1;
   var o = 0;
   for (var oy = 0; oy < size; oy++) {
     for (var ox = 0; ox < size; ox++) {
-      var rs = 0, gs = 0, bs = 0, count = 0;
+      var rs = 0, gs = 0, bs = 0;
       for (var j = 0; j < ny; j++) {
-        final py = r.y + (oy + (j + 0.5) / ny) * sy;
-        final iy = py.floor();
-        if (iy < 0 || iy >= uhi) {
-          count += nx;
-          continue;
-        }
+        final iy = ys[oy * ny + j];
+        if (iy < 0) continue;
         for (var i = 0; i < nx; i++) {
-          final px = r.x + (ox + (i + 0.5) / nx) * sx;
-          final ix = px.floor();
-          count++;
-          if (ix < 0 || ix >= uwi) continue;
+          final ix = xs[ox * nx + i];
+          if (ix < 0) continue;
           // Upright (ix, iy) back to the sensor's pixel
           int cx, cy;
-          switch (rot) {
-            case 90:
-              cx = iy;
-              cy = h - 1 - ix;
-            case 180:
-              cx = w - 1 - ix;
-              cy = h - 1 - iy;
-            case 270:
-              cx = w - 1 - iy;
-              cy = ix;
-            default:
-              cx = ix;
-              cy = iy;
+          if (rot == 90) {
+            cx = iy;
+            cy = h - 1 - ix;
+          } else if (rot == 0) {
+            cx = ix;
+            cy = iy;
+          } else if (rot == 180) {
+            cx = w - 1 - ix;
+            cy = h - 1 - iy;
+          } else {
+            cx = w - 1 - iy;
+            cy = ix;
           }
           final yy = yPlane[cy * yStride + cx];
           final uvIndex = (cy >> 1) * uvStride + (cx >> 1) * uvPix;
           final uu = uPlane[uvIndex] - 128;
           final vv = vPlane[uvIndex] - 128;
-          // BT.601 full range, as Android camera frames are
-          rs += (yy + 1.402 * vv).round().clamp(0, 255);
-          gs += (yy - 0.344136 * uu - 0.714136 * vv).round().clamp(0, 255);
-          bs += (yy + 1.772 * uu).round().clamp(0, 255);
+          // BT.601 full range in 8.8 fixed point
+          var rr = yy + ((359 * vv + 128) >> 8);
+          var gg = yy - ((88 * uu + 183 * vv + 128) >> 8);
+          var bb = yy + ((454 * uu + 128) >> 8);
+          rs += rr < 0 ? 0 : (rr > 255 ? 255 : rr);
+          gs += gg < 0 ? 0 : (gg > 255 ? 255 : gg);
+          bs += bb < 0 ? 0 : (bb > 255 ? 255 : bb);
         }
       }
-      out[o] = (rs / count).round();
-      out[o + 1] = (gs / count).round();
-      out[o + 2] = (bs / count).round();
+      out[o] = (rs + half) ~/ count;
+      out[o + 1] = (gs + half) ~/ count;
+      out[o + 2] = (bs + half) ~/ count;
       out[o + 3] = 255;
       o += 4;
     }
