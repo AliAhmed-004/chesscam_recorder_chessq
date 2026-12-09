@@ -1,5 +1,5 @@
 name: chesscam_recorder
-description: "A new Flutter package project."
+description: "Record chess games from a camera pointed at a real board, on-device. A Dart port of @chesscam/recorder."
 version: 0.0.1
 homepage:
 
