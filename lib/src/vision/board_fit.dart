@@ -73,7 +73,7 @@ _Matrix _invert3(_Matrix m) {
   ];
 }
 
-List<double> project(_Matrix h, List<double> p) {
+List<double> project(List<List<double>> h, List<double> p) {
   final x = p[0], y = p[1];
   final w = h[2][0] * x + h[2][1] * y + h[2][2];
   return [(h[0][0] * x + h[0][1] * y + h[0][2]) / w, (h[1][0] * x + h[1][1] * y + h[1][2]) / w];
