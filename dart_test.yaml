@@ -1,0 +1,3 @@
+tags:
+  model:
+    # Runs the real .tflite on the host; set CHESSCAM_MODEL to its path
