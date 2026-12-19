@@ -15,6 +15,7 @@ import 'vision/bayesian_tracker.dart';
 import 'vision/beam_tracker.dart';
 import 'vision/board_fit.dart';
 import 'vision/detection.dart';
+import 'vision/fit_watch.dart';
 import 'vision/start_watch.dart';
 import 'vision/turn_watch.dart';
 
@@ -38,6 +39,10 @@ class FrameStats {
 /// [BayesianOptions.takeBackChance] with [ChessRecorder.corrections]: on recorded games, the most that changed no game
 /// for the worse.
 const double correctionChance = 1e-5;
+
+/// [BayesianOptions.mistakeChance] with [ChessRecorder.tolerant]: from 0.05 to 0.3 all recorded games with known moves
+/// come out right.
+const double modelMistakeChance = 0.1;
 
 /// How many frames to read all four ways up before settling on one.
 const int _uprightFrames = 3;
@@ -69,6 +74,10 @@ class ChessRecorder {
   /// Whether to watch for one side moving twice in a row, and hold the game there ([extraTurn]) instead of making up a
   /// move between. Not in the TypeScript library, so off by default.
   final bool watchTurns;
+
+  /// Whether to allow for the model's mistakes: one piece steadily taken for another, and reads that are off just after
+  /// the board or the phone is knocked. Not in the TypeScript library, so off by default.
+  final bool tolerant;
 
   /// Told the squares that don't show the start position while waiting for it, and null once it is there.
   void Function(List<int>? wrong)? onWaiting;
@@ -107,6 +116,7 @@ class ChessRecorder {
   Game _game;
   late BeamTracker _tracker = _newTracker();
   final TurnWatch _turnWatch = TurnWatch();
+  final FitWatch _fitWatch = FitWatch();
   StartWatch? _startWatch;
   double _turnedAt = 0;
   final AutoCrop _autoCrop = AutoCrop();
@@ -145,6 +155,7 @@ class ChessRecorder {
     this.corrections = false,
     this.waitForStart = false,
     this.watchTurns = false,
+    this.tolerant = false,
     this.onWaiting,
     this.onExtraTurn,
     this.onUpdate,
@@ -179,7 +190,9 @@ class ChessRecorder {
   ExtraTurn? get extraTurn => _turnWatch.extra;
 
   BeamTracker _newTracker() =>
-      BeamTracker(trackerOptions: BayesianOptions(takeBackChance: corrections ? correctionChance : 0));
+      BeamTracker(
+          trackerOptions: BayesianOptions(
+              takeBackChance: corrections ? correctionChance : 0, mistakeChance: tolerant ? modelMistakeChance : 0));
 
   double get _playClock => _testClock?.call() ?? _clock.elapsedMicroseconds / 1000;
 
@@ -437,6 +450,7 @@ class ChessRecorder {
       }
     }
     if (useRead && _startWatch != null) useRead = _checkStart(update, clock);
+    if (useRead && tolerant && detection.board != null) useRead = !_fitWatch.off(detection.board!.sigma);
     onDetect?.call(detection, useRead, clock);
     if (!useRead) {
       onStats?.call(FrameStats(workerMs, 0, _tracker.historyCount, false));

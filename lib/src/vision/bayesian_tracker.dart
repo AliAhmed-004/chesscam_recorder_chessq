@@ -36,8 +36,12 @@ class BayesianOptions {
   /// right moves when a player touched another piece out of turn. Not in the TypeScript library, so 0 by default.
   final double takeBackChance;
 
+  /// Chance that the model takes a piece for another of its colour, whatever its own certainty says, so a steady misread
+  /// doesn't outweigh everything else on the board. Not in the TypeScript library, so 0 by default.
+  final double mistakeChance;
+
   const BayesianOptions(
-      {this.moveChance = 0.01, this.threshold = 0.95, this.flipChance = 0.05, this.learn = false, this.takeBackChance = 0});
+      {this.moveChance = 0.01, this.threshold = 0.95, this.flipChance = 0.05, this.learn = false, this.takeBackChance = 0, this.mistakeChance = 0});
 }
 
 /// The time between frames, in ms, that moveChance and frame evidence are given for (4 frames a second).
@@ -205,7 +209,7 @@ class BayesianTracker {
     var none = _none * (1 - moveChance);
 
     final logs = _logs;
-    frameLogs(update, logs);
+    frameLogs(update, logs, mistakeChance: _options.mistakeChance);
     final root = _root;
     final same = _same;
     for (var square = 0; square < 64; square++) {
@@ -448,12 +452,23 @@ class BayesianTracker {
 const double _logFloor = 1e-6;
 
 /// Each square's log-probability of each label in one frame, into [logs].
-void frameLogs(List<List<double>> update, Float64List logs) {
+void frameLogs(List<List<double>> update, Float64List logs, {double mistakeChance = 0}) {
   for (var square = 0; square < 64; square++) {
     final row = square * numLabels;
     final u = update[square];
     for (var label = 0; label < numLabels; label++) {
       logs[row + label] = math.log(math.max(u[label], _logFloor));
+    }
+    if (mistakeChance == 0) continue;
+    for (var first = 0; first < 12; first += 6) {
+      var colour = 0.0;
+      for (var label = first; label < first + 6; label++) {
+        colour += u[label];
+      }
+      for (var label = first; label < first + 6; label++) {
+        final p = (1 - mistakeChance) * u[label] + mistakeChance * colour;
+        logs[row + label] = math.log(math.max(p, _logFloor));
+      }
     }
   }
 }

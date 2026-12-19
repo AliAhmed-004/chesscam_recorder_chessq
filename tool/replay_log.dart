@@ -1,6 +1,6 @@
 // Replays a game log from the app (GameLog) through the tracker, and shows where the model's reading and the
 // recorded game part ways. Usage: dart run tool/replay_log.dart <log file> [--every N] [--truth game.pgn]
-// [--take-back chance] [--turns]
+// [--take-back chance] [--turns] [--tolerant]
 // With --truth, scores the replay and the app's own Move List against the moves really played.
 import 'dart:io';
 
@@ -11,6 +11,7 @@ import 'package:chesscam_recorder/src/score.dart';
 import 'package:chesscam_recorder/src/vision/bayesian_tracker.dart';
 import 'package:chesscam_recorder/src/vision/beam_tracker.dart';
 import 'package:chesscam_recorder/src/vision/detection.dart';
+import 'package:chesscam_recorder/src/vision/fit_watch.dart';
 import 'package:chesscam_recorder/src/vision/turn_watch.dart';
 
 String boardOnly(String fen) => fen.split(' ').first;
@@ -46,12 +47,21 @@ void main(List<String> args) {
   final takeBack = takeBackIndex >= 0 ? double.parse(args[takeBackIndex + 1]) : 0.0;
   // --turns watches for one side moving twice in a row, as the app does
   final watch = args.contains('--turns') ? TurnWatch() : null;
-  BeamTracker newTracker() => BeamTracker(trackerOptions: BayesianOptions(takeBackChance: takeBack));
+  // --tolerant allows for the model's mistakes, as the app does
+  final tolerant = args.contains('--tolerant');
+  final fits = FitWatch();
+  var left = 0;
+  BeamTracker newTracker() => BeamTracker(
+      trackerOptions: BayesianOptions(takeBackChance: takeBack, mistakeChance: tolerant ? 0.1 : 0));
   var game = const TrackedGame(start: startFen, moves: '');
   var tracker = newTracker();
   var n = 0;
   for (final f in frames) {
     if (!f.used) continue;
+    if (tolerant && f.sigma != null && fits.off(f.sigma!)) {
+      left++;
+      continue;
+    }
     final before = watch?.extra;
     final extra = watch?.update(toUpdate(f.probs), f.clock, startFen, game.moves);
     if (extra != null) {
@@ -78,6 +88,7 @@ void main(List<String> args) {
           '${f.sigma == null ? '' : ' · fit ${f.inliers}/64 σ${f.sigma!.toStringAsFixed(2)}'}');
     }
   }
+  if (tolerant) stdout.writeln('$left reads left out for their fit');
   stdout.writeln('\nFinal: ${game.moves}');
   if (games.isNotEmpty) stdout.writeln('App:   ${games.last.moves}');
 
