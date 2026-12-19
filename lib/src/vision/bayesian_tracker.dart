@@ -31,7 +31,13 @@ class BayesianOptions {
   /// still there, and a move must change how its squares read. Not in the TypeScript library, so off by default.
   final bool learn;
 
-  const BayesianOptions({this.moveChance = 0.01, this.threshold = 0.95, this.flipChance = 0.05, this.learn = false});
+  /// Chance that a move still waiting for its reply is corrected to another of the same piece, per [referenceInterval],
+  /// so a player can fix a slip on the board. Only the same piece: letting any move be undone made the tracker drop
+  /// right moves when a player touched another piece out of turn. Not in the TypeScript library, so 0 by default.
+  final double takeBackChance;
+
+  const BayesianOptions(
+      {this.moveChance = 0.01, this.threshold = 0.95, this.flipChance = 0.05, this.learn = false, this.takeBackChance = 0});
 }
 
 /// The time between frames, in ms, that moveChance and frame evidence are given for (4 frames a second).
@@ -81,6 +87,9 @@ class BayesianTracker {
   List<_Hypothesis> _hypotheses = const [];
   List<int> _root = const [];
   List<String> _firsts = const [];
+  // Each first move's origin square, and how many first moves start on each square
+  List<int> _origins = const [];
+  List<int> _originMoves = const [];
   Int32List _groups = Int32List(0);
   int _groupCount = 0;
   Int32List _replies = Int32List(0);
@@ -112,6 +121,8 @@ class BayesianTracker {
     c._hypotheses = _hypotheses;
     c._root = _root;
     c._firsts = _firsts;
+    c._origins = _origins;
+    c._originMoves = _originMoves;
     c._groups = _groups;
     c._groupCount = _groupCount;
     c._replies = _replies;
@@ -167,14 +178,26 @@ class BayesianTracker {
     final flipChance = _options.flipChance;
     final steps = interval / referenceInterval;
     final moveChance = steps == 1 ? _options.moveChance : 1 - math.pow(1 - _options.moveChance, steps).toDouble();
+    final takeBack = _options.takeBackChance == 0 ? 0.0 : 1 - math.pow(1 - _options.takeBackChance, steps).toDouble();
     final belief = _belief;
+    // The belief in moves now being corrected, by the square their piece came from
+    final corrected = Float64List(takeBack == 0 ? 0 : 64);
+    if (takeBack > 0) {
+      for (var i = 0; i < n; i++) {
+        if (hypotheses[i].second == null) corrected[_origins[hypotheses[i].first]] += belief[i] * takeBack;
+      }
+    }
 
     final next = _next;
     for (var i = 0; i < n; i++) {
       final h = hypotheses[i];
       if (h.second == null) {
         final onward = _replies[i] > 0 ? moveChance : 0.0;
-        next[i] = belief[i] * (1 - onward) + _none * moveChance / _firsts.length;
+        next[i] = belief[i] * (1 - onward - takeBack) + _none * moveChance / _firsts.length;
+        if (takeBack > 0) {
+          final origin = _origins[h.first];
+          next[i] += corrected[origin] / _originMoves[origin];
+        }
       } else {
         next[i] = belief[i] + belief[h.parent] * moveChance / _replies[h.parent];
       }
@@ -380,6 +403,11 @@ class BayesianTracker {
     }
     _hypotheses = hypotheses;
     _firsts = firsts;
+    _origins = [for (final uci in ucis) Square.fromName(uci.substring(0, 2))];
+    _originMoves = List.filled(64, 0);
+    for (final origin in _origins) {
+      _originMoves[origin]++;
+    }
     final groupOf = <String, int>{};
     _groups = Int32List.fromList(ucis.map((uci) => groupOf.putIfAbsent(uci.substring(0, 4), () => groupOf.length)).toList());
     _groupCount = groupOf.length;

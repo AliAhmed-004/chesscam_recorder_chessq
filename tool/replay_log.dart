@@ -1,5 +1,6 @@
 // Replays a game log from the app (GameLog) through the tracker, and shows where the model's reading and the
 // recorded game part ways. Usage: dart run tool/replay_log.dart <log file> [--every N] [--truth game.pgn]
+// [--take-back chance]
 // With --truth, scores the replay and the app's own Move List against the moves really played.
 import 'dart:io';
 
@@ -7,6 +8,7 @@ import 'package:chesscam_recorder/src/chess/game_board.dart';
 import 'package:chesscam_recorder/src/constants.dart';
 import 'package:chesscam_recorder/src/flutter/game_log.dart';
 import 'package:chesscam_recorder/src/score.dart';
+import 'package:chesscam_recorder/src/vision/bayesian_tracker.dart';
 import 'package:chesscam_recorder/src/vision/beam_tracker.dart';
 import 'package:chesscam_recorder/src/vision/detection.dart';
 
@@ -39,7 +41,9 @@ void main(List<String> args) {
     stdout.writeln('${secs.toStringAsFixed(0)} s, ${(frames.length / secs).toStringAsFixed(1)} reads/s');
   }
 
-  final tracker = BeamTracker();
+  final takeBackIndex = args.indexOf('--take-back');
+  final takeBack = takeBackIndex >= 0 ? double.parse(args[takeBackIndex + 1]) : 0.0;
+  final tracker = BeamTracker(trackerOptions: BayesianOptions(takeBackChance: takeBack));
   var game = const TrackedGame(start: startFen, moves: '');
   var n = 0;
   for (final f in frames) {

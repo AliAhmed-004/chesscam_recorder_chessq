@@ -10,9 +10,9 @@ class _Player {
   final BeamTracker tracker;
   TrackedGame game = const TrackedGame(start: startFen, moves: '');
   double clock = 0;
-  _Player({bool learn = false, bool catchUp = false})
+  _Player({bool learn = false, bool catchUp = false, double takeBack = 0})
       : tracker = BeamTracker(
-            trackerOptions: BayesianOptions(learn: learn), options: BeamOptions(catchUp: catchUp));
+            trackerOptions: BayesianOptions(learn: learn, takeBackChance: takeBack), options: BeamOptions(catchUp: catchUp));
 
   /// [misread] gives, for some squares, what the model says instead: label to probability.
   void see(String moves, int reads, {Map<String, Map<String, double>> misread = const {}}) {
@@ -36,6 +36,41 @@ class _Player {
 }
 
 void main() {
+  // Black plays Qd6, leaves it there, then moves the queen on to e7
+  const opening = 'e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3';
+  List<String> slip(double takeBack) {
+    final p = _Player(takeBack: takeBack);
+    final moves = opening.split(' ');
+    p.see('', 10);
+    for (var i = 1; i <= moves.length; i++) {
+      p.see(moves.take(i).join(' '), 15);
+    }
+    p.see('$opening Qd6', 60);
+    expect(p.sans.last, 'Qd6');
+    p.see('$opening Qe7', 15);
+    p.see('$opening Qe7 Nc3', 15);
+    p.see('$opening Qe7 Nc3 c6', 15);
+    return p.sans;
+  }
+
+  test('a slip corrected with the same piece replaces the move', () {
+    expect(slip(1e-5), [...opening.split(' '), 'Qe7', 'Nc3', 'c6']);
+    expect(slip(0), isNot([...opening.split(' '), 'Qe7', 'Nc3', 'c6']));
+  });
+
+  test('corrections leave a move alone when another piece is moved out of turn and put back', () {
+    final p = _Player(takeBack: 1e-5);
+    p.see('', 10);
+    p.see('e4', 60);
+    // White's knight comes out as well, without a move by Black, and goes back
+    final both = {'g1': {'.': 0.94}, 'f3': {'N': 0.94}};
+    p.see('e4', 8, misread: both);
+    p.see('e4', 20);
+    p.see('e4 e5', 15);
+    p.see('e4 e5 Nc3', 15);
+    expect(p.sans, ['e4', 'e5', 'Nc3']);
+  });
+
   for (final (learn, catchUp) in [(false, false), (true, false), (false, true), (true, true)]) {
     test('a clean game is exact (learn $learn, catch up $catchUp)', () {
       final p = _Player(learn: learn, catchUp: catchUp);

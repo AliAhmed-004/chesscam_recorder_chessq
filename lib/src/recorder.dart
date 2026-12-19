@@ -11,6 +11,7 @@ import 'flutter/model.dart';
 import 'game.dart';
 import 'types.dart';
 import 'vision/auto_crop.dart';
+import 'vision/bayesian_tracker.dart';
 import 'vision/beam_tracker.dart';
 import 'vision/board_fit.dart';
 import 'vision/detection.dart';
@@ -32,6 +33,10 @@ class FrameStats {
   const FrameStats(this.workerMs, this.trackerMs, this.histories, this.used);
 }
 
+/// [BayesianOptions.takeBackChance] with [ChessRecorder.corrections]: on recorded games, the most that changed no game
+/// for the worse.
+const double correctionChance = 1e-5;
+
 /// How many frames to read all four ways up before settling on one.
 const int _uprightFrames = 3;
 
@@ -46,6 +51,10 @@ class ChessRecorder {
   /// down, and it misses many. Found by reading the board all four ways and keeping the one that fits the game best,
   /// each time the crop changes. Not in the TypeScript library, so off by default.
   final bool upright;
+
+  /// Whether a player may correct the last move on the board by moving the same piece elsewhere, before the reply. Not
+  /// in the TypeScript library, so off by default.
+  final bool corrections;
 
   /// Reads a second, at most.
   double maxFps;
@@ -76,7 +85,7 @@ class ChessRecorder {
 
   Roi? _roi;
   Game _game;
-  BeamTracker _tracker = BeamTracker();
+  late BeamTracker _tracker = _newTracker();
   final AutoCrop _autoCrop = AutoCrop();
   Roi? _autoRoi;
   bool _playing = false;
@@ -110,6 +119,7 @@ class ChessRecorder {
     this.timed = true,
     this.maxFps = 8,
     this.upright = false,
+    this.corrections = false,
     this.onUpdate,
     this.onFps,
     this.onRoi,
@@ -132,6 +142,9 @@ class ChessRecorder {
 
   /// The quarter turns clockwise given to the picture before the model reads it.
   int get turns => _turns;
+
+  BeamTracker _newTracker() =>
+      BeamTracker(trackerOptions: BayesianOptions(takeBackChance: corrections ? correctionChance : 0));
 
   double get _playClock => _testClock?.call() ?? _clock.elapsedMicroseconds / 1000;
 
@@ -173,7 +186,7 @@ class ChessRecorder {
   /// Starts a new game, and the tracker afresh.
   void reset([String? start]) {
     _game = newGame(start ?? _game.start);
-    _tracker = BeamTracker();
+    _tracker = _newTracker();
     _recordStart = _playClock;
   }
 
