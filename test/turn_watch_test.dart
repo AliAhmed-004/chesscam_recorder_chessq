@@ -16,7 +16,59 @@ List<List<double>> read(String moves, [Map<String, String> changed = const {}]) 
   });
 }
 
+/// Reads well only with the picture turned [right]; other ways the pieces are lost, at random.
+class TurningDetector implements Detector {
+  final int right;
+  List<List<double>> board;
+  int reads = 0;
+  TurningDetector(this.right, this.board);
+  @override
+  bool get locates => true;
+  @override
+  double lastMs = 1;
+  @override
+  Future<Detection> detect(CameraFrame frame, Roi? roi, {int turns = 0}) async {
+    const fit = BoardFit([[4, 4], [44, 4], [44, 44], [4, 44]], 64, 0.1);
+    if (turns == right) return Detection(board, null, fit);
+    final lost = (reads++ * 7) % 16;
+    return Detection([
+      for (var s = 0; s < 64; s++)
+        s % 16 == lost || s % 16 == (lost + 5) % 16 ? read('e4 e5')[32] : board[s]
+    ], null, fit);
+  }
+
+  @override
+  void close() {}
+}
+
 void main() {
+  for (final old in [
+    'e4 e5 Nf3 Nc6 Bc4 Nf6 d3 d6 Nc3 Be7 O-O O-O Bg5 Bg4 h3 Bxf3 Qxf3',
+    'e4 d5 exd5 Qxd5 Nc3 Qa5 a3 Nc6 b4 Qd5 Nxd5',
+  ]) test('the turns stay put until the pieces are set up, then are right ($old)', () async {
+    var now = 0.0;
+    final detector = TurningDetector(3, read(old));
+    final r = ChessRecorder(
+        detector: detector, roi: const Roi(0, 0, 48, 48), clock: () => now, upright: true, waitForStart: true);
+    r.setRoi(const Roi(0, 0, 48, 48));
+    r.start();
+    final seen = <int>{};
+    for (var i = 0; i < 200; i++) {
+      await r.readFrame(blankFrame(64, 48));
+      now += 250;
+      seen.add(r.turns);
+    }
+    expect(seen, {0});
+    expect(r.waiting, isTrue);
+    detector.board = read('');
+    for (var i = 0; i < 60; i++) {
+      await r.readFrame(blankFrame(64, 48));
+      now += 250;
+    }
+    expect(r.waiting, isFalse);
+    expect(r.turns, 3);
+  });
+
   late double clock;
   late List<ExtraTurn?> extras;
   late List<List<int>?> waits;

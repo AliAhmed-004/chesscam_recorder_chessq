@@ -42,6 +42,10 @@ const double correctionChance = 1e-5;
 /// How many frames to read all four ways up before settling on one.
 const int _uprightFrames = 3;
 
+/// The worst score a frame may have, best way up, to choose by (a wrong square costs up to 4.6): with other pieces on the
+/// board than the game's, no way up fits it, and the best of them is chance.
+const double _uprightScore = -40;
+
 /// Reads moves off a board in camera frames. Feed it every camera frame with [addFrame]; it reads at most [maxFps] a
 /// second and skips frames while a read is under way. Starts paused: call [start]. A port of the TypeScript library's
 /// createRecorder.
@@ -303,13 +307,18 @@ class ChessRecorder {
         best = read;
       }
     }
-    // A frame that reads badly every way shows no board, or an arm over it
-    if (goodFit(best!.board)) {
+    // A frame that reads badly every way shows no board, or an arm over it. Before the pieces are set up, none of the
+    // ways fits the game, so the turns stay as they are.
+    if (_startWatch != null && !StartWatch.shows(best!.update, _labels(board))) {
+      _turning = false;
+      _turnedAt = _playClock;
+    } else if (goodFit(best!.board)) {
       for (var turns = 0; turns < 4; turns++) {
         _turnScores[turns] += scores[turns];
       }
       if (++_turnFrames == _uprightFrames) {
         _turning = false;
+        if (_turnScores.reduce(math.max) < _uprightFrames * _uprightScore) return best;
         // Only a clear gain changes the turns, so it doesn't flip between two that read alike
         for (var turns = 0; turns < 4; turns++) {
           if (_turnScores[turns] > _turnScores[_turns] + _uprightFrames) _turns = turns;
@@ -319,23 +328,27 @@ class ChessRecorder {
     return best;
   }
 
+  static List<int> _labels(Board board) => [
+        for (var square = 0; square < 64; square++)
+          board.pieceAt(Square(square)) == null ? emptyLabel : pieceToLabel(board.pieceAt(Square(square))!)
+      ];
+
   // Whether the pieces are set up for the game
   bool _checkStart(List<List<double>> update, double clock) {
     final watch = _startWatch!;
     final board = Board.parseFen(_game.fen.split(' ').first);
-    final ready = watch.update(update, [
-      for (var square = 0; square < 64; square++)
-        board.pieceAt(Square(square)) == null ? emptyLabel : pieceToLabel(board.pieceAt(Square(square))!)
-    ]);
+    final ready = watch.update(update, _labels(board));
     if (ready) {
       _startWatch = null;
+      // Now the board is known, so this choice counts
+      _startTurning();
       _recordStart = clock;
       onWaiting?.call(null);
       return true;
     }
     onWaiting?.call(watch.wrong);
-    // The turns may have been chosen from other pieces than the start position
-    if (!_turning && clock - _turnedAt > 5000) {
+    // The right way up may not have been found yet, and the pieces not be readable without it
+    if (!_turning && clock - _turnedAt > 3000) {
       _turnedAt = clock;
       _startTurning();
     }

@@ -14,13 +14,18 @@ class StartWatch {
 
   /// Whether the board has been set up, after this read: a 64x13 state in square order.
   bool update(List<List<double>> update, List<int> labels) {
-    wrong = [
-      for (var square = 0; square < 64; square++)
-        if (_kind(update[square]) != _kindOf(labels[square])) square
-    ];
+    wrong = _differing(update, labels);
     _reads = wrong.length <= _startMisreads ? _reads + 1 : 0;
     return _reads >= _startReads;
   }
+
+  /// Whether one read shows the position of [labels], but for a few misreads.
+  static bool shows(List<List<double>> update, List<int> labels) => _differing(update, labels).length <= _startMisreads;
+
+  static List<int> _differing(List<List<double>> update, List<int> labels) => [
+        for (var square = 0; square < 64; square++)
+          if (_kind(update[square]) != _kindOf(labels[square])) square
+      ];
 
   static int _kindOf(int label) => label == emptyLabel ? 2 : (label < 6 ? 0 : 1);
 
