@@ -27,7 +27,11 @@ class BayesianOptions {
   /// Chance that the model read a frame with the board turned half way round.
   final double flipChance;
 
-  const BayesianOptions({this.moveChance = 0.01, this.threshold = 0.95, this.flipChance = 0.05});
+  /// Whether to learn how each square reads while nothing moves on it, so a piece the model keeps misreading counts as
+  /// still there, and a move must change how its squares read. Not in the TypeScript library, so off by default.
+  final bool learn;
+
+  const BayesianOptions({this.moveChance = 0.01, this.threshold = 0.95, this.flipChance = 0.05, this.learn = false});
 }
 
 /// The time between frames, in ms, that moveChance and frame evidence are given for (4 frames a second).
@@ -35,6 +39,21 @@ const double referenceInterval = 250;
 
 /// The most a frame counts for, in ms, so one frame after a stall can't carry seconds of evidence.
 const double maxInterval = 1000;
+
+/// Learning: how many frames (of [referenceInterval]) a square's usual reading takes to count for half, and how many it
+/// averages over at most, so it follows slow changes of light and angle.
+const double _learnHalf = 8;
+const double _learnSpan = 80;
+
+/// How sure to be that nothing moved on a square to learn from a frame, and how like its usual reading it must be.
+const double _learnStill = 0.98;
+const double _learnAlike = 0.6;
+
+/// How much of a reading must agree with the game on there being a piece and its colour, to start learning a square.
+const double _learnAgree = 0.5;
+
+/// The most a usual reading counts for: short of certain, so a clear reading of a change still wins.
+const double _learnTrust = 0.9;
 
 class _Hypothesis {
   final int first;
@@ -76,6 +95,12 @@ class BayesianTracker {
   double? _lastTime;
   double _frameLogLikelihood = 0;
 
+  // With [BayesianOptions.learn]: each square's usual reading since its piece last changed, the frames behind it, and
+  // this frame's log-probability that the square is as it was
+  late final Float64List _usual = Float64List(_options.learn ? 64 * numLabels : 0);
+  late final Float64List _seen = Float64List(_options.learn ? 64 : 0);
+  final Float64List _same = Float64List(64);
+
   BayesianTracker([this._options = const BayesianOptions()]);
 
   /// How well the last frame fitted the game so far, comparable between trackers following different games.
@@ -99,6 +124,10 @@ class BayesianTracker {
     c._shown = _shown;
     c._lastTime = _lastTime;
     c._frameLogLikelihood = _frameLogLikelihood;
+    if (_options.learn) {
+      c._usual.setAll(0, _usual);
+      c._seen.setAll(0, _seen);
+    }
     return c;
   }
 
@@ -155,10 +184,15 @@ class BayesianTracker {
     final logs = _logs;
     frameLogs(update, logs);
     final root = _root;
+    final same = _same;
+    for (var square = 0; square < 64; square++) {
+      same[square] = logs[square * numLabels + root[square]];
+    }
+    if (_options.learn) _compareWithUsual(update);
     var upright = 0.0;
     var turned = 0.0;
     for (var square = 0; square < 64; square++) {
-      upright += logs[square * numLabels + root[square]];
+      upright += same[square];
       if (flipChance > 0) turned += logs[(63 - square) * numLabels + root[square]];
     }
     final uprightPrior = math.log(1 - flipChance);
@@ -175,7 +209,7 @@ class BayesianTracker {
       var turnedSum = 0.0;
       for (var k = 0; k < squares.length; k++) {
         final square = squares[k];
-        sum += logs[square * numLabels + labels[k]] - logs[square * numLabels + root[square]];
+        sum += logs[square * numLabels + labels[k]] - same[square];
         turnedSum += logs[(63 - square) * numLabels + labels[k]] - logs[(63 - square) * numLabels + root[square]];
       }
       if (flipChance > 0) {
@@ -197,6 +231,7 @@ class BayesianTracker {
     _none = none;
     _belief = next;
     _next = belief;
+    if (_options.learn) _learnUsual(update, steps);
 
     final groups = _groups;
     final shares = Float64List(_firsts.length);
@@ -234,6 +269,66 @@ class BayesianTracker {
     return null;
   }
 
+  /// How alike two readings of a square are, from 0 to 1 (the Bhattacharyya coefficient).
+  double _likeness(List<double> reading, int square) {
+    var sum = 0.0;
+    for (var label = 0; label < numLabels; label++) {
+      sum += math.sqrt(math.max(reading[label], 0) * _usual[square * numLabels + label]);
+    }
+    return math.min(sum, 1);
+  }
+
+  /// Raises the chance that a square is as it was when it reads as it usually does, whatever the model calls it.
+  void _compareWithUsual(List<List<double>> update) {
+    for (var square = 0; square < 64; square++) {
+      final seen = _seen[square];
+      if (seen == 0) continue;
+      final alike = _likeness(update[square], square);
+      final p = _learnTrust * seen / (seen + _learnHalf) * alike * alike * alike * alike;
+      if (p > _logFloor) _same[square] = math.max(_same[square], math.log(p));
+    }
+  }
+
+  /// Whether a reading agrees with a label on whether there is a piece and of which colour. The model often mistakes one
+  /// piece for another, which is worth learning; a square that disagrees on more than that more likely means the game is
+  /// wrong, and learning it would hide that.
+  bool _agrees(List<double> reading, int label) {
+    if (label == emptyLabel) return reading[emptyLabel] >= _learnAgree;
+    final first = label < 6 ? 0 : 6;
+    var sum = 0.0;
+    for (var l = first; l < first + 6; l++) {
+      sum += reading[l];
+    }
+    return sum >= _learnAgree;
+  }
+
+  /// Learns from the squares nothing seems to have moved on. A square that suddenly reads otherwise isn't learnt from,
+  /// so a move that is slow to be recognised, or a hand, doesn't become its usual reading.
+  void _learnUsual(List<List<double>> update, double steps) {
+    final moved = Float64List(64);
+    for (var i = 0; i < _hypotheses.length; i++) {
+      final b = _belief[i];
+      if (b < 1e-9) continue;
+      for (final square in _hypotheses[i].squares) {
+        moved[square] += b;
+      }
+    }
+    for (var square = 0; square < 64; square++) {
+      if (moved[square] > 1 - _learnStill) continue;
+      final seen = _seen[square];
+      if (seen >= _learnHalf ? _likeness(update[square], square) < _learnAlike : !_agrees(update[square], _root[square])) {
+        continue;
+      }
+      final share = steps / (math.min(seen, _learnSpan) + steps);
+      if (steps <= 0) continue;
+      for (var label = 0; label < numLabels; label++) {
+        final k = square * numLabels + label;
+        _usual[k] += share * (update[square][label] - _usual[k]);
+      }
+      _seen[square] = seen + steps;
+    }
+  }
+
   int _pick(int group, Float64List shares) {
     var best = -1;
     for (var first = 0; first < shares.length; first++) {
@@ -250,10 +345,17 @@ class BayesianTracker {
     _movesPairs = game.movesPairs;
     _played = null;
     _shown = null;
+    final oldRoot = _root;
     _root = List.generate(64, (square) {
       final piece = game.position.board.pieceAt(Square(square));
       return piece == null ? emptyLabel : pieceToLabel(piece);
     });
+
+    if (_options.learn) {
+      for (var square = 0; square < 64; square++) {
+        if (oldRoot.isEmpty || oldRoot[square] != _root[square]) _seen[square] = 0;
+      }
+    }
 
     final hypotheses = <_Hypothesis>[];
     final firsts = <String>[];
