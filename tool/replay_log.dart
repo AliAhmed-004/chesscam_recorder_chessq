@@ -1,6 +1,6 @@
 // Replays a game log from the app (GameLog) through the tracker, and shows where the model's reading and the
 // recorded game part ways. Usage: dart run tool/replay_log.dart <log file> [--every N] [--truth game.pgn]
-// [--take-back chance]
+// [--take-back chance] [--turns]
 // With --truth, scores the replay and the app's own Move List against the moves really played.
 import 'dart:io';
 
@@ -11,6 +11,7 @@ import 'package:chesscam_recorder/src/score.dart';
 import 'package:chesscam_recorder/src/vision/bayesian_tracker.dart';
 import 'package:chesscam_recorder/src/vision/beam_tracker.dart';
 import 'package:chesscam_recorder/src/vision/detection.dart';
+import 'package:chesscam_recorder/src/vision/turn_watch.dart';
 
 String boardOnly(String fen) => fen.split(' ').first;
 
@@ -43,11 +44,26 @@ void main(List<String> args) {
 
   final takeBackIndex = args.indexOf('--take-back');
   final takeBack = takeBackIndex >= 0 ? double.parse(args[takeBackIndex + 1]) : 0.0;
-  final tracker = BeamTracker(trackerOptions: BayesianOptions(takeBackChance: takeBack));
+  // --turns watches for one side moving twice in a row, as the app does
+  final watch = args.contains('--turns') ? TurnWatch() : null;
+  BeamTracker newTracker() => BeamTracker(trackerOptions: BayesianOptions(takeBackChance: takeBack));
   var game = const TrackedGame(start: startFen, moves: '');
+  var tracker = newTracker();
   var n = 0;
   for (final f in frames) {
     if (!f.used) continue;
+    final before = watch?.extra;
+    final extra = watch?.update(toUpdate(f.probs), f.clock, startFen, game.moves);
+    if (extra != null) {
+      if (before == null) {
+        game = TrackedGame(start: startFen, moves: extra.moves);
+        stdout.writeln('[${(f.clock / 1000).toStringAsFixed(1)}s] OUT OF TURN: $extra');
+      }
+      continue;
+    } else if (before != null) {
+      stdout.writeln('[${(f.clock / 1000).toStringAsFixed(1)}s] in order again');
+      tracker = newTracker();
+    }
     final shown = tracker.update(toUpdate(f.probs), f.clock, game);
     if (shown != null) {
       game = TrackedGame(start: startFen, moves: shown.board.moves);

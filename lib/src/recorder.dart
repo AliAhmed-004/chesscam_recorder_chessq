@@ -15,6 +15,8 @@ import 'vision/bayesian_tracker.dart';
 import 'vision/beam_tracker.dart';
 import 'vision/board_fit.dart';
 import 'vision/detection.dart';
+import 'vision/start_watch.dart';
+import 'vision/turn_watch.dart';
 
 /// Timing of one frame read, for profiling.
 class FrameStats {
@@ -56,6 +58,20 @@ class ChessRecorder {
   /// in the TypeScript library, so off by default.
   final bool corrections;
 
+  /// Whether to wait, at the start of a game, until the board shows its start position. Not in the TypeScript library,
+  /// so off by default.
+  final bool waitForStart;
+
+  /// Whether to watch for one side moving twice in a row, and hold the game there ([extraTurn]) instead of making up a
+  /// move between. Not in the TypeScript library, so off by default.
+  final bool watchTurns;
+
+  /// Told the squares that don't show the start position while waiting for it, and null once it is there.
+  void Function(List<int>? wrong)? onWaiting;
+
+  /// Told when a move out of turn is seen, and null once the board is in order again.
+  void Function(ExtraTurn? extra)? onExtraTurn;
+
   /// Reads a second, at most.
   double maxFps;
 
@@ -86,6 +102,9 @@ class ChessRecorder {
   Roi? _roi;
   Game _game;
   late BeamTracker _tracker = _newTracker();
+  final TurnWatch _turnWatch = TurnWatch();
+  StartWatch? _startWatch;
+  double _turnedAt = 0;
   final AutoCrop _autoCrop = AutoCrop();
   Roi? _autoRoi;
   bool _playing = false;
@@ -120,6 +139,10 @@ class ChessRecorder {
     this.maxFps = 8,
     this.upright = false,
     this.corrections = false,
+    this.waitForStart = false,
+    this.watchTurns = false,
+    this.onWaiting,
+    this.onExtraTurn,
     this.onUpdate,
     this.onFps,
     this.onRoi,
@@ -131,7 +154,9 @@ class ChessRecorder {
     @visibleForTesting double Function()? clock,
   })  : _roi = roi,
         _game = newGame(start),
-        _testClock = clock;
+        _testClock = clock {
+    if (waitForStart) _startWatch = StartWatch();
+  }
 
   Game get game => _game;
   bool get running => _running;
@@ -142,6 +167,12 @@ class ChessRecorder {
 
   /// The quarter turns clockwise given to the picture before the model reads it.
   int get turns => _turns;
+
+  /// Whether the board is still to show the start position.
+  bool get waiting => _startWatch != null;
+
+  /// The move out of turn now on the board, if any.
+  ExtraTurn? get extraTurn => _turnWatch.extra;
 
   BeamTracker _newTracker() =>
       BeamTracker(trackerOptions: BayesianOptions(takeBackChance: corrections ? correctionChance : 0));
@@ -181,12 +212,21 @@ class ChessRecorder {
         lastMove: board.lastMove,
         fromOpponent: fromOpponent,
         times: timed ? (times ?? kept) : const []);
+    _clearTurns();
+  }
+
+  void _clearTurns() {
+    final held = _turnWatch.extra != null;
+    _turnWatch.reset();
+    if (held) onExtraTurn?.call(null);
   }
 
   /// Starts a new game, and the tracker afresh.
   void reset([String? start]) {
     _game = newGame(start ?? _game.start);
     _tracker = _newTracker();
+    _clearTurns();
+    if (waitForStart) _startWatch = StartWatch();
     _recordStart = _playClock;
   }
 
@@ -279,6 +319,53 @@ class ChessRecorder {
     return best;
   }
 
+  // Whether the pieces are set up for the game
+  bool _checkStart(List<List<double>> update, double clock) {
+    final watch = _startWatch!;
+    final board = Board.parseFen(_game.fen.split(' ').first);
+    final ready = watch.update(update, [
+      for (var square = 0; square < 64; square++)
+        board.pieceAt(Square(square)) == null ? emptyLabel : pieceToLabel(board.pieceAt(Square(square))!)
+    ]);
+    if (ready) {
+      _startWatch = null;
+      _recordStart = clock;
+      onWaiting?.call(null);
+      return true;
+    }
+    onWaiting?.call(watch.wrong);
+    // The turns may have been chosen from other pieces than the start position
+    if (!_turning && clock - _turnedAt > 5000) {
+      _turnedAt = clock;
+      _startTurning();
+    }
+    return false;
+  }
+
+  // Whether a move out of turn is on the board: the game goes back to before it, and waits
+  bool _holdForTurn(List<List<double>> update, double clock) {
+    final before = _turnWatch.extra;
+    final extra = _turnWatch.update(update, clock, _game.start, _game.moves);
+    if (extra != null && before == null) {
+      if (extra.moves != _game.moves) {
+        final board = makeBoard(moves: extra.moves, start: _game.start);
+        _game = Game(
+            fen: board.fen,
+            moves: board.moves,
+            start: _game.start,
+            lastMove: board.lastMove,
+            fromOpponent: false,
+            times: timed ? keptTimes(_game, board.moves) : const []);
+        onUpdate?.call(_game);
+      }
+      onExtraTurn?.call(extra);
+    } else if (extra == null && before != null) {
+      _tracker = _newTracker();
+      onExtraTurn?.call(null);
+    }
+    return extra != null;
+  }
+
   Future<void> _detectFrame(CameraFrame frame, double now) async {
     if (_fpsFrames == 0) {
       _fpsSince = now;
@@ -336,6 +423,7 @@ class ChessRecorder {
         onOrientation?.call(orientation);
       }
     }
+    if (useRead && _startWatch != null) useRead = _checkStart(update, clock);
     onDetect?.call(detection, useRead, clock);
     if (!useRead) {
       onStats?.call(FrameStats(workerMs, 0, _tracker.historyCount, false));
@@ -343,6 +431,10 @@ class ChessRecorder {
     }
     final elapsed = timed ? clock - _recordStart : null;
     final sw = Stopwatch()..start();
+    if (watchTurns && _holdForTurn(update, clock)) {
+      onStats?.call(FrameStats(workerMs, sw.elapsedMicroseconds / 1000, _tracker.historyCount, true));
+      return;
+    }
     final shown =
         _tracker.update(update, clock, TrackedGame(start: _game.start, moves: _game.moves, fromOpponent: _game.fromOpponent));
     final trackerMs = sw.elapsedMicroseconds / 1000;

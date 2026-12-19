@@ -108,3 +108,24 @@ List<MovesPair> getMovesPairs(Position pos) {
   }
   return pairs;
 }
+
+/// A move by the side that has just moved, though it is the other side's turn.
+class ExtraMove extends MovesData {
+  final String san;
+  const ExtraMove(this.san, super.uci, super.from, super.to, super.targets);
+}
+
+/// The moves the side that has just moved could make if it moved again.
+List<ExtraMove> getExtraMoves(Position pos) {
+  final again = pos.copyWith(turn: pos.turn.opposite, epSquare: null);
+  return [
+    for (final move in orderedLegalMoves(again))
+      if (again.board.pieceAt(move.to)?.role != Role.king) _extra(again, move)
+  ];
+}
+
+ExtraMove _extra(Position again, NormalMove move) {
+  final d = _getData(again, move);
+  final san = again.makeSan(move).$2.replaceAll(RegExp('[+#]'), '');
+  return ExtraMove(san, d.uci, d.from, d.to, d.targets);
+}
