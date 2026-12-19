@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:dartchess/dartchess.dart' show Board, Square;
 import 'package:meta/meta.dart';
 
 import 'chess/game_board.dart';
@@ -30,12 +32,20 @@ class FrameStats {
   const FrameStats(this.workerMs, this.trackerMs, this.histories, this.used);
 }
 
+/// How many frames to read all four ways up before settling on one.
+const int _uprightFrames = 3;
+
 /// Reads moves off a board in camera frames. Feed it every camera frame with [addFrame]; it reads at most [maxFps] a
 /// second and skips frames while a read is under way. Starts paused: call [start]. A port of the TypeScript library's
 /// createRecorder.
 class ChessRecorder {
   final Detector detector;
   final bool timed;
+
+  /// Whether to turn the picture so the pieces stand up in it, as the model needs: from the side of the board they lie
+  /// down, and it misses many. Found by reading the board all four ways and keeping the one that fits the game best,
+  /// each time the crop changes. Not in the TypeScript library, so off by default.
+  final bool upright;
 
   /// Reads a second, at most.
   double maxFps;
@@ -74,6 +84,12 @@ class ChessRecorder {
   bool _busy = false;
   bool _active = true;
   List<double>? _direction;
+  // The quarter turns the model's picture is given, and while they are being chosen, the score of each and the frames
+  // read so far
+  int _turns = 0;
+  List<double> _turnScores = List.filled(4, 0);
+  int _turnFrames = 0;
+  bool _turning = false;
   String _orientationKey = '';
   int _resets = 0;
   // A clock that runs only while recording, in ms: the tracker runs on it and moves are timed on it
@@ -93,6 +109,7 @@ class ChessRecorder {
     String start = startFen,
     this.timed = true,
     this.maxFps = 8,
+    this.upright = false,
     this.onUpdate,
     this.onFps,
     this.onRoi,
@@ -113,6 +130,9 @@ class ChessRecorder {
   /// The crop being read: the region given, or the one found, or null while looking.
   Roi? get currentRoi => _roi ?? _autoRoi;
 
+  /// The quarter turns clockwise given to the picture before the model reads it.
+  int get turns => _turns;
+
   double get _playClock => _testClock?.call() ?? _clock.elapsedMicroseconds / 1000;
 
   void start() {
@@ -132,6 +152,7 @@ class ChessRecorder {
   void setRoi(Roi? roi) {
     _roi = roi;
     _resetAutoCrop();
+    if (roi != null) _startTurning();
   }
 
   /// Changes the game other than by the board (a takeback, a correction); the tracker starts again from it.
@@ -199,6 +220,52 @@ class ChessRecorder {
   @visibleForTesting
   Future<void> readFrame(CameraFrame frame) => _detectFrame(frame, _wall.elapsedMicroseconds / 1000);
 
+  void _startTurning() {
+    if (!upright || !detector.locates) return;
+    _turning = true;
+    _turnScores = List.filled(4, 0);
+    _turnFrames = 0;
+  }
+
+  // Reads the frame all four ways up, scores each by how well it fits the game, and returns the best read
+  Future<Detection> _chooseTurns(CameraFrame frame, Roi region, List<double> workerMs) async {
+    final board = Board.parseFen(_game.fen.split(' ').first);
+    final resets = _resets;
+    Detection? best;
+    var bestScore = double.negativeInfinity;
+    final scores = List.filled(4, 0.0);
+    for (var turns = 0; turns < 4; turns++) {
+      final read = await detector.detect(frame, region, turns: turns);
+      workerMs.add(detector.lastMs);
+      if (_resets != resets) return read;
+      var score = goodFit(read.board) ? 0.0 : -200.0;
+      for (var square = 0; square < 64; square++) {
+        final piece = board.pieceAt(Square(square));
+        final p = read.update[square][piece == null ? emptyLabel : pieceToLabel(piece)];
+        score += math.log(p > 0.01 ? p : 0.01);
+      }
+      scores[turns] = score;
+      if (score > bestScore) {
+        bestScore = score;
+        best = read;
+      }
+    }
+    // A frame that reads badly every way shows no board, or an arm over it
+    if (goodFit(best!.board)) {
+      for (var turns = 0; turns < 4; turns++) {
+        _turnScores[turns] += scores[turns];
+      }
+      if (++_turnFrames == _uprightFrames) {
+        _turning = false;
+        // Only a clear gain changes the turns, so it doesn't flip between two that read alike
+        for (var turns = 0; turns < 4; turns++) {
+          if (_turnScores[turns] > _turnScores[_turns] + _uprightFrames) _turns = turns;
+        }
+      }
+    }
+    return best;
+  }
+
   Future<void> _detectFrame(CameraFrame frame, double now) async {
     if (_fpsFrames == 0) {
       _fpsSince = now;
@@ -213,12 +280,16 @@ class ChessRecorder {
     final auto = _roi == null && detector.locates;
     final resetsBefore = _resets;
     final workerMs = <double>[];
-    var detection = await detector.detect(frame, auto ? _autoCrop.searchRoi() : _roi);
-    workerMs.add(detector.lastMs);
+    final region = auto ? _autoCrop.searchRoi() : _roi;
+    final choosing = _turning && region != null;
+    var detection = choosing
+        ? await _chooseTurns(frame, region, workerMs)
+        : await detector.detect(frame, region, turns: _turns);
+    if (!choosing) workerMs.add(detector.lastMs);
     if (_resets != resetsBefore) return;
     final proposed = auto ? _autoCrop.propose(detection.board, width, height) : null;
     if (proposed != null) {
-      detection = await detector.detect(frame, proposed);
+      detection = await detector.detect(frame, proposed, turns: _turns);
       workerMs.add(detector.lastMs);
       if (_resets != resetsBefore) return;
     }
@@ -232,6 +303,7 @@ class ChessRecorder {
       useRead = _autoCrop.update(detection.board, width, height, clock);
       if (_autoCrop.roi != _autoRoi) {
         _autoRoi = _autoCrop.roi;
+        if (_autoRoi != null) _startTurning();
         onRoi?.call(_autoRoi);
       }
     }

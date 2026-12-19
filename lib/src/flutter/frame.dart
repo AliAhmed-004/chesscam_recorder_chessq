@@ -111,6 +111,35 @@ Uint8List frameToModelInput(CameraFrame f, Roi? roi, {int size = modelSize, int 
   return out;
 }
 
+/// A square RGBA image turned clockwise by [turns] quarter turns.
+Uint8List turnImage(Uint8List rgba, int turns, {int size = modelSize}) {
+  final t = turns % 4;
+  if (t == 0) return rgba;
+  final from = Uint32List.sublistView(rgba);
+  final out = Uint32List(size * size);
+  final last = size - 1;
+  var i = 0;
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      final to = switch (t) { 1 => x * size + last - y, 2 => (last - y) * size + last - x, _ => (last - x) * size + y };
+      out[to] = from[i++];
+    }
+  }
+  return out.buffer.asUint8List();
+}
+
+/// Turns points back that were read off an image turned by [turns]: [stride] values a point, starting with x and y in
+/// [0, 1]. Changes them in place.
+void turnPointsBack(List<double> points, int stride, int turns) {
+  for (var t = 0; t < turns % 4; t++) {
+    for (var i = 0; i < points.length; i += stride) {
+      final x = points[i];
+      points[i] = points[i + 1];
+      points[i + 1] = 1 - x;
+    }
+  }
+}
+
 /// The model's input from an upright RGBA image (e.g. a decoded photo), for tests and for checking against the
 /// original library on the same picture.
 Uint8List rgbaToModelInput(Uint8List rgba, int width, int height, Roi? roi, {int size = modelSize}) {

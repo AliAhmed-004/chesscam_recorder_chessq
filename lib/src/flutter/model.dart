@@ -15,8 +15,9 @@ abstract class Detector {
   /// Whether the model gives the squares' positions, so the board can be found and cropped to.
   bool get locates;
 
-  /// Reads [roi] of the upright frame (the whole frame when null).
-  Future<Detection> detect(CameraFrame frame, Roi? roi);
+  /// Reads [roi] of the upright frame (the whole frame when null), turned clockwise by [turns] quarter turns for the
+  /// model. Positions come back in the frame's own pixels all the same.
+  Future<Detection> detect(CameraFrame frame, Roi? roi, {int turns = 0});
 
   /// How long the last read took on the worker, in ms (crop and inference).
   double get lastMs;
@@ -107,16 +108,18 @@ class ChessModel implements Detector {
   }
 
   @override
-  Future<Detection> detect(CameraFrame frame, Roi? roi) async {
+  Future<Detection> detect(CameraFrame frame, Roi? roi, {int turns = 0}) async {
     if (_closed) throw const RecorderException('unloaded', 'The model was unloaded');
     final id = _nextId++;
     final completer = Completer<_WorkerResult>();
     _pending[id] = completer;
-    _send.send(_WorkerRequest(id, frame, roi, null, keepInput));
+    _send.send(_WorkerRequest(id, frame, roi, null, keepInput, turns));
     final r = await completer.future;
     if (r.error != null) throw RecorderException('detection-failed', r.error!);
     lastMs = r.ms;
     lastConvertMs = r.convertMs;
+    if (r.centroids != null) turnPointsBack(r.centroids!, 2, turns);
+    if (r.positions != null) turnPointsBack(r.positions!, 3, turns);
     final rect = roi ?? Roi(0, 0, frame.uprightWidth.toDouble(), frame.uprightHeight.toDouble());
     return toDetection(ModelOutputs(r.probs!, r.centroids, r.positions), rect, input: r.input);
   }
@@ -148,7 +151,8 @@ class _WorkerRequest {
   final Roi? roi;
   final Uint8List? rgba;
   final bool keepInput;
-  const _WorkerRequest(this.id, this.frame, this.roi, [this.rgba, this.keepInput = false]);
+  final int turns;
+  const _WorkerRequest(this.id, this.frame, this.roi, [this.rgba, this.keepInput = false, this.turns = 0]);
 }
 
 class _WorkerResult {
@@ -252,7 +256,7 @@ Future<void> _worker(List<Object> args) async {
     final req = message as _WorkerRequest;
     final sw = Stopwatch()..start();
     try {
-      final rgba = req.rgba ?? frameToModelInput(req.frame!, req.roi);
+      final rgba = req.rgba ?? turnImage(frameToModelInput(req.frame!, req.roi), req.turns);
       final convertMs = sw.elapsedMicroseconds / 1000;
       final (probs, centroids, positions) = sort(run(rgba));
       results!.send(_WorkerResult(req.id, probs, centroids, positions, null, sw.elapsedMicroseconds / 1000, convertMs,

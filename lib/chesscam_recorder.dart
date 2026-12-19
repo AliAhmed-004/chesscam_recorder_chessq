@@ -7,7 +7,7 @@ export 'src/constants.dart' show startFen, modelSize;
 export 'src/flutter/camera.dart' show cameraFrameFromImage, uprightRotation;
 export 'src/flutter/game_log.dart' show GameLog, readGameLog, LogRecord, LogFrame, LogGame, argmaxBoard;
 export 'src/flutter/image_log.dart' show ImageLog, LogImage, readImageLog;
-export 'src/flutter/frame.dart' show CameraFrame, frameToModelInput, rgbaToModelInput;
+export 'src/flutter/frame.dart' show CameraFrame, frameToModelInput, rgbaToModelInput, turnImage, turnPointsBack;
 export 'src/flutter/model.dart' show ChessModel, Detector, RecorderException;
 export 'src/game.dart' show newGame, makePgn;
 export 'src/recorder.dart' show ChessRecorder, FrameStats;

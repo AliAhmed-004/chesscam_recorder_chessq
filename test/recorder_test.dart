@@ -16,7 +16,7 @@ class FakeDetector implements Detector {
   @override
   double lastMs = 1;
   @override
-  Future<Detection> detect(CameraFrame frame, Roi? roi) async => Detection(frames[index++], null, null);
+  Future<Detection> detect(CameraFrame frame, Roi? roi, {int turns = 0}) async => Detection(frames[index++], null, null);
   @override
   void close() {}
 }
@@ -53,6 +53,18 @@ void main() {
     final pgn = recorder.pgn({'White': 'W'});
     expect(pgn, contains('[White "W"]'));
     expect(pgn, contains('1. e4 { [%emt'));
+  });
+
+  test('turning an image and turning its points back agree', () {
+    for (var turns = 0; turns < 4; turns++) {
+      final image = Uint8List(8 * 8 * 4);
+      image[(2 * 8 + 5) * 4] = 200; // x 5, y 2
+      final turned = turnImage(image, turns, size: 8);
+      final at = [for (var i = 0; i < 64; i++) if (turned[i * 4] == 200) i].single;
+      final point = [(at % 8 + 0.5) / 8, (at ~/ 8 + 0.5) / 8, 9.0];
+      turnPointsBack(point, 3, turns);
+      expect(point, [5.5 / 8, 2.5 / 8, 9.0]);
+    }
   });
 
   group('frameToModelInput', () {
