@@ -36,12 +36,17 @@ class BayesianOptions {
   /// right moves when a player touched another piece out of turn. Not in the TypeScript library, so 0 by default.
   final double takeBackChance;
 
+  /// Chance that a move still waiting for its reply is taken back altogether, per [referenceInterval], so another piece
+  /// can be moved instead. Only in a frame that shows every square of the move as it was before: otherwise a piece
+  /// touched out of turn made the tracker drop the right move. Not in the TypeScript library, so 0 by default.
+  final double undoChance;
+
   /// Chance that the model takes a piece for another of its colour, whatever its own certainty says, so a steady misread
   /// doesn't outweigh everything else on the board. Not in the TypeScript library, so 0 by default.
   final double mistakeChance;
 
   const BayesianOptions(
-      {this.moveChance = 0.01, this.threshold = 0.95, this.flipChance = 0.05, this.learn = false, this.takeBackChance = 0, this.mistakeChance = 0});
+      {this.moveChance = 0.01, this.threshold = 0.95, this.flipChance = 0.05, this.learn = false, this.takeBackChance = 0, this.undoChance = 0, this.mistakeChance = 0});
 }
 
 /// The time between frames, in ms, that moveChance and frame evidence are given for (4 frames a second).
@@ -183,6 +188,13 @@ class BayesianTracker {
     final steps = interval / referenceInterval;
     final moveChance = steps == 1 ? _options.moveChance : 1 - math.pow(1 - _options.moveChance, steps).toDouble();
     final takeBack = _options.takeBackChance == 0 ? 0.0 : 1 - math.pow(1 - _options.takeBackChance, steps).toDouble();
+    final undo = _options.undoChance == 0 ? 0.0 : 1 - math.pow(1 - _options.undoChance, steps).toDouble();
+    var undone = 0.0;
+    final restored = {
+      if (undo > 0)
+        for (var square = 0; square < 64; square++)
+          if (_agrees(update[square], _root[square])) square
+    };
     final belief = _belief;
     // The belief in moves now being corrected, by the square their piece came from
     final corrected = Float64List(takeBack == 0 ? 0 : 64);
@@ -197,7 +209,9 @@ class BayesianTracker {
       final h = hypotheses[i];
       if (h.second == null) {
         final onward = _replies[i] > 0 ? moveChance : 0.0;
-        next[i] = belief[i] * (1 - onward - takeBack) + _none * moveChance / _firsts.length;
+        final back = undo > 0 && h.squares.every(restored.contains) ? undo : 0.0;
+        undone += belief[i] * back;
+        next[i] = belief[i] * (1 - onward - takeBack - back) + _none * moveChance / _firsts.length;
         if (takeBack > 0) {
           final origin = _origins[h.first];
           next[i] += corrected[origin] / _originMoves[origin];
@@ -206,7 +220,7 @@ class BayesianTracker {
         next[i] = belief[i] + belief[h.parent] * moveChance / _replies[h.parent];
       }
     }
-    var none = _none * (1 - moveChance);
+    var none = _none * (1 - moveChance) + undone;
 
     final logs = _logs;
     frameLogs(update, logs, mistakeChance: _options.mistakeChance);

@@ -47,12 +47,13 @@ void main(List<String> args) {
   final takeBack = takeBackIndex >= 0 ? double.parse(args[takeBackIndex + 1]) : 0.0;
   // --turns watches for one side moving twice in a row, as the app does
   final watch = args.contains('--turns') ? TurnWatch() : null;
+  // --take-back covers both ways to correct a move, as in the app
   // --tolerant allows for the model's mistakes, as the app does
   final tolerant = args.contains('--tolerant');
   final fits = FitWatch();
   var left = 0;
   BeamTracker newTracker() => BeamTracker(
-      trackerOptions: BayesianOptions(takeBackChance: takeBack, mistakeChance: tolerant ? 0.1 : 0));
+      trackerOptions: BayesianOptions(takeBackChance: takeBack, undoChance: takeBack, mistakeChance: tolerant ? 0.1 : 0));
   var game = const TrackedGame(start: startFen, moves: '');
   var tracker = newTracker();
   var n = 0;

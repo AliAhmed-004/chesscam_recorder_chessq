@@ -36,7 +36,7 @@ class FrameStats {
   const FrameStats(this.workerMs, this.trackerMs, this.histories, this.used);
 }
 
-/// [BayesianOptions.takeBackChance] with [ChessRecorder.corrections]: on recorded games, the most that changed no game
+/// [BayesianOptions.takeBackChance] and [BayesianOptions.undoChance] with [ChessRecorder.corrections]: on recorded games, the most that changed no game
 /// for the worse.
 const double correctionChance = 1e-5;
 
@@ -63,8 +63,8 @@ class ChessRecorder {
   /// each time the crop changes. Not in the TypeScript library, so off by default.
   final bool upright;
 
-  /// Whether a player may correct the last move on the board by moving the same piece elsewhere, before the reply. Not
-  /// in the TypeScript library, so off by default.
+  /// Whether a player may correct the last move on the board before the reply: by moving the same piece elsewhere, or by
+  /// putting it back and moving another. Not in the TypeScript library, so off by default.
   final bool corrections;
 
   /// Whether to wait, at the start of a game, until the board shows its start position. Not in the TypeScript library,
@@ -192,7 +192,9 @@ class ChessRecorder {
   BeamTracker _newTracker() =>
       BeamTracker(
           trackerOptions: BayesianOptions(
-              takeBackChance: corrections ? correctionChance : 0, mistakeChance: tolerant ? modelMistakeChance : 0));
+              takeBackChance: corrections ? correctionChance : 0,
+              undoChance: corrections ? correctionChance : 0,
+              mistakeChance: tolerant ? modelMistakeChance : 0));
 
   double get _playClock => _testClock?.call() ?? _clock.elapsedMicroseconds / 1000;
 
