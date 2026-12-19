@@ -1,10 +1,12 @@
 // Replays a game log from the app (GameLog) through the tracker, and shows where the model's reading and the
-// recorded game part ways. Usage: dart run tool/replay_log.dart <log file> [--every N]
+// recorded game part ways. Usage: dart run tool/replay_log.dart <log file> [--every N] [--truth game.pgn]
+// With --truth, scores the replay and the app's own Move List against the moves really played.
 import 'dart:io';
 
 import 'package:chesscam_recorder/src/chess/game_board.dart';
 import 'package:chesscam_recorder/src/constants.dart';
 import 'package:chesscam_recorder/src/flutter/game_log.dart';
+import 'package:chesscam_recorder/src/score.dart';
 import 'package:chesscam_recorder/src/vision/beam_tracker.dart';
 import 'package:chesscam_recorder/src/vision/detection.dart';
 
@@ -58,4 +60,21 @@ void main(List<String> args) {
   }
   stdout.writeln('\nFinal: ${game.moves}');
   if (games.isNotEmpty) stdout.writeln('App:   ${games.last.moves}');
+
+  final truthIndex = args.indexOf('--truth');
+  if (truthIndex < 0) return;
+  final played = pgnMoves(File(args[truthIndex + 1]).readAsStringSync());
+  void report(String name, String moves) {
+    final recorded = textMoves(moves);
+    final s = scoreMoves(recorded, played);
+    final n = s.correctPrefix;
+    stdout.writeln('$name: ${s.exact ? 'EXACT' : 'WRONG'} · ${s.recorded} half-moves recorded of ${s.played} played · '
+        '${s.missing} missing · ${s.invented} invented'
+        '${s.exact ? '' : ' · first difference at half-move ${n + 1}: '
+            'recorded ${n < recorded.length ? recorded[n] : 'nothing'}, played ${n < played.length ? played[n] : 'nothing'}'}');
+  }
+
+  stdout.writeln();
+  report('Replay', game.moves);
+  if (games.isNotEmpty) report('App', games.last.moves);
 }

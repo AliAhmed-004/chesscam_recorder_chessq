@@ -13,6 +13,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_litert: ^4.3.0
+  image: ^4.13.1
   meta: ^1.19.0
 
 dev_dependencies:

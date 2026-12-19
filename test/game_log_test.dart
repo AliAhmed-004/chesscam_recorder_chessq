@@ -26,6 +26,10 @@ void main() {
     expect((records[1] as LogFrame).corners, isNull);
     expect((records[2] as LogGame).moves, '1. e4');
     expect(argmaxBoard(probs), '8/8/8/8/8/8/8/8');
+    final bytes = File('${dir.path}/g.bin').readAsBytesSync();
+    for (final cut in [1, 5, 15]) {
+      expect(readGameLog(bytes.sublist(0, bytes.length - cut)).length, 2);
+    }
     await dir.delete(recursive: true);
   });
 }

@@ -98,12 +98,13 @@ class LogGame extends LogRecord {
   const LogGame(super.clock, this.moves);
 }
 
-/// Reads a log written by [GameLog].
+/// Reads a log written by [GameLog]. A record cut short at the end, as when the app is killed, is left out.
 List<LogRecord> readGameLog(Uint8List bytes) {
   final b = ByteData.sublistView(bytes);
   final records = <LogRecord>[];
   var o = 0;
   while (o < bytes.length) {
+    if (o + _recordLength(b, o) > bytes.length) break;
     final type = b.getUint8(o);
     final clock = b.getFloat64(o + 1, Endian.little);
     o += 9;
@@ -143,6 +144,21 @@ List<LogRecord> readGameLog(Uint8List bytes) {
     }
   }
   return records;
+}
+
+// The length of the record at [o], or more than is left when it is cut short before its length can be known
+int _recordLength(ByteData b, int o) {
+  final left = b.lengthInBytes - o;
+  switch (b.getUint8(o)) {
+    case 1:
+      const fixed = 1 + 8 + 1 + 832 * 4 + 16 + 1;
+      if (left < fixed) return fixed;
+      return b.getUint8(o + fixed - 1) == 1 ? fixed + 40 : fixed;
+    case 2:
+      return left < 13 ? 13 : 13 + b.getUint32(o + 9, Endian.little);
+    default:
+      return 0; // An unknown type is reported by the reader
+  }
 }
 
 /// The model's best label for each square, as a FEN board (pieces only), e.g. for comparing with the game.
