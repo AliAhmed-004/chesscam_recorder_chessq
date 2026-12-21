@@ -15,5 +15,6 @@ export 'src/types.dart' show Game, Roi, CornerName;
 export 'src/vision/beam_tracker.dart' show BeamTracker, BeamMove, BeamOptions, TrackedGame;
 export 'src/vision/bayesian_tracker.dart' show BayesianOptions;
 export 'src/vision/board_fit.dart' show BoardFit, fitBoard, goodFit;
+export 'src/vision/take_back_watch.dart' show TakeBackWatch;
 export 'src/vision/turn_watch.dart' show ExtraTurn, TurnWatch;
 export 'src/vision/detection.dart' show Detection, ModelOutputs, toUpdate, toDetection;

@@ -1,6 +1,6 @@
 // Replays a game log from the app (GameLog) through the tracker, and shows where the model's reading and the
 // recorded game part ways. Usage: dart run tool/replay_log.dart <log file> [--every N] [--truth game.pgn]
-// [--take-back chance] [--turns] [--tolerant]
+// [--take-back chance] [--turns] [--tolerant] [--take-backs] [--start fen] [--from seconds] [--to seconds]
 // With --truth, scores the replay and the app's own Move List against the moves really played.
 import 'dart:io';
 
@@ -12,6 +12,7 @@ import 'package:chesscam_recorder/src/vision/bayesian_tracker.dart';
 import 'package:chesscam_recorder/src/vision/beam_tracker.dart';
 import 'package:chesscam_recorder/src/vision/detection.dart';
 import 'package:chesscam_recorder/src/vision/fit_watch.dart';
+import 'package:chesscam_recorder/src/vision/take_back_watch.dart';
 import 'package:chesscam_recorder/src/vision/turn_watch.dart';
 
 String boardOnly(String fen) => fen.split(' ').first;
@@ -51,23 +52,34 @@ void main(List<String> args) {
   // --tolerant allows for the model's mistakes, as the app does
   final tolerant = args.contains('--tolerant');
   final fits = FitWatch();
+  // --take-backs watches for moves taken back on the board; --start and --from begin the game at a position and time
+  final backs = args.contains('--take-backs')
+      ? TakeBackWatch(most: args.contains('--back') ? int.parse(args[args.indexOf('--back') + 1]) : 6)
+      : null;
+  final startIndex = args.indexOf('--start');
+  final start = startIndex >= 0 ? args[startIndex + 1] : startFen;
+  final fromIndex = args.indexOf('--from');
+  final from = fromIndex >= 0 ? double.parse(args[fromIndex + 1]) * 1000 : double.negativeInfinity;
+  final toIndex = args.indexOf('--to');
+  final to = toIndex >= 0 ? double.parse(args[toIndex + 1]) * 1000 : double.infinity;
   var left = 0;
   BeamTracker newTracker() => BeamTracker(
       trackerOptions: BayesianOptions(takeBackChance: takeBack, undoChance: takeBack, mistakeChance: tolerant ? 0.1 : 0));
-  var game = const TrackedGame(start: startFen, moves: '');
+  var game = TrackedGame(start: start, moves: '');
   var tracker = newTracker();
   var n = 0;
   for (final f in frames) {
-    if (!f.used) continue;
+    if (f.clock > to) break;
+    if (!f.used || f.clock < from) continue;
     if (tolerant && f.sigma != null && fits.off(f.sigma!)) {
       left++;
       continue;
     }
     final before = watch?.extra;
-    final extra = watch?.update(toUpdate(f.probs), f.clock, startFen, game.moves);
+    final extra = watch?.update(toUpdate(f.probs), f.clock, start, game.moves);
     if (extra != null) {
       if (before == null) {
-        game = TrackedGame(start: startFen, moves: extra.moves);
+        game = TrackedGame(start: start, moves: extra.moves);
         stdout.writeln('[${(f.clock / 1000).toStringAsFixed(1)}s] OUT OF TURN: $extra');
       }
       continue;
@@ -75,14 +87,23 @@ void main(List<String> args) {
       stdout.writeln('[${(f.clock / 1000).toStringAsFixed(1)}s] in order again');
       tracker = newTracker();
     }
+    final back = backs?.update(toUpdate(f.probs), f.clock, start, game.moves);
+    if (back != null) {
+      game = TrackedGame(start: start, moves: back);
+      tracker = newTracker();
+      watch?.reset();
+      stdout.writeln('[${(f.clock / 1000).toStringAsFixed(1)}s] TAKEN BACK to: ${back.split(' ').reversed.take(3).toList().reversed.join(' ')}');
+      continue;
+    }
+    if (backs?.pending ?? false) continue;
     final shown = tracker.update(toUpdate(f.probs), f.clock, game);
     if (shown != null) {
-      game = TrackedGame(start: startFen, moves: shown.board.moves);
+      game = TrackedGame(start: start, moves: shown.board.moves);
       stdout.writeln('[${(f.clock / 1000).toStringAsFixed(1)}s] ${shown.board.moves.split(' ').reversed.take(3).toList().reversed.join(' ')}');
     }
     if (n++ % every == 0) {
       final seen = argmaxBoard(f.probs);
-      final expected = boardOnly(makeBoard(moves: game.moves, start: startFen).fen);
+      final expected = boardOnly(makeBoard(moves: game.moves, start: start).fen);
       final d = diff(seen, expected);
       stdout.writeln('   ${(f.clock / 1000).toStringAsFixed(1)}s model differs from game on ${d.length} squares'
           '${d.isEmpty ? '' : ': ${d.take(8).join(' ')}'} · beam ${tracker.historyCount}'
@@ -97,7 +118,7 @@ void main(List<String> args) {
   if (truthIndex < 0) return;
   final played = pgnMoves(File(args[truthIndex + 1]).readAsStringSync());
   void report(String name, String moves) {
-    final recorded = textMoves(moves);
+    final recorded = textMoves(moves, start);
     final s = scoreMoves(recorded, played);
     final n = s.correctPrefix;
     stdout.writeln('$name: ${s.exact ? 'EXACT' : 'WRONG'} · ${s.recorded} half-moves recorded of ${s.played} played · '
@@ -108,5 +129,5 @@ void main(List<String> args) {
 
   stdout.writeln();
   report('Replay', game.moves);
-  if (games.isNotEmpty) report('App', games.last.moves);
+  if (games.isNotEmpty && start == startFen) report('App', games.last.moves);
 }

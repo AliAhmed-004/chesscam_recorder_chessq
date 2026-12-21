@@ -17,6 +17,7 @@ import 'vision/board_fit.dart';
 import 'vision/detection.dart';
 import 'vision/fit_watch.dart';
 import 'vision/start_watch.dart';
+import 'vision/take_back_watch.dart';
 import 'vision/turn_watch.dart';
 
 /// Timing of one frame read, for profiling.
@@ -75,6 +76,10 @@ class ChessRecorder {
   /// move between. Not in the TypeScript library, so off by default.
   final bool watchTurns;
 
+  /// Whether to watch for moves taken back on the board, two to six half-moves at once, and give the game back to the
+  /// position the pieces were set back to ([onTakeBack]). Not in the TypeScript library, so off by default.
+  final bool watchTakeBacks;
+
   /// Whether to allow for the model's mistakes: one piece steadily taken for another, and reads that are off just after
   /// the board or the phone is knocked. Not in the TypeScript library, so off by default.
   final bool tolerant;
@@ -84,6 +89,9 @@ class ChessRecorder {
 
   /// Told when a move out of turn is seen, and null once the board is in order again.
   void Function(ExtraTurn? extra)? onExtraTurn;
+
+  /// Moves were taken back on the board; the game is now [game].
+  void Function(Game game)? onTakeBack;
 
   /// Reads a second, at most.
   double maxFps;
@@ -116,6 +124,7 @@ class ChessRecorder {
   Game _game;
   late BeamTracker _tracker = _newTracker();
   final TurnWatch _turnWatch = TurnWatch();
+  final TakeBackWatch _takeBackWatch = TakeBackWatch();
   final FitWatch _fitWatch = FitWatch();
   StartWatch? _startWatch;
   double _turnedAt = 0;
@@ -155,9 +164,11 @@ class ChessRecorder {
     this.corrections = false,
     this.waitForStart = false,
     this.watchTurns = false,
+    this.watchTakeBacks = false,
     this.tolerant = false,
     this.onWaiting,
     this.onExtraTurn,
+    this.onTakeBack,
     this.onUpdate,
     this.onFps,
     this.onRoi,
@@ -237,6 +248,7 @@ class ChessRecorder {
   void _clearTurns() {
     final held = _turnWatch.extra != null;
     _turnWatch.reset();
+    _takeBackWatch.reset();
     if (held) onExtraTurn?.call(null);
   }
 
@@ -370,6 +382,26 @@ class ChessRecorder {
     return false;
   }
 
+  // Whether the board is at a position the game passed through a few moves ago: the game goes back to it once the board
+  // has stayed there, and waits meanwhile
+  bool _holdForTakeBack(List<List<double>> update, double clock) {
+    final back = _takeBackWatch.update(update, clock, _game.start, _game.moves);
+    if (back == null) return _takeBackWatch.pending;
+    final board = makeBoard(moves: back, start: _game.start);
+    _game = Game(
+        fen: board.fen,
+        moves: board.moves,
+        start: _game.start,
+        lastMove: board.lastMove,
+        fromOpponent: false,
+        times: timed ? keptTimes(_game, board.moves) : const []);
+    _tracker = _newTracker();
+    _clearTurns();
+    onUpdate?.call(_game);
+    onTakeBack?.call(_game);
+    return true;
+  }
+
   // Whether a move out of turn is on the board: the game goes back to before it, and waits
   bool _holdForTurn(List<List<double>> update, double clock) {
     final before = _turnWatch.extra;
@@ -460,7 +492,7 @@ class ChessRecorder {
     }
     final elapsed = timed ? clock - _recordStart : null;
     final sw = Stopwatch()..start();
-    if (watchTurns && _holdForTurn(update, clock)) {
+    if ((watchTakeBacks && _holdForTakeBack(update, clock)) || (watchTurns && _holdForTurn(update, clock))) {
       onStats?.call(FrameStats(workerMs, sw.elapsedMicroseconds / 1000, _tracker.historyCount, true));
       return;
     }

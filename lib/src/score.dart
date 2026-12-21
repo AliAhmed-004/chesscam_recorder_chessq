@@ -25,7 +25,8 @@ List<String> pgnMoves(String pgn) {
 }
 
 /// The half-moves of a game's move text, as the recorder gives it.
-List<String> textMoves(String moves) => [for (final e in makeBoard(moves: moves, start: startFen).history) e.san];
+List<String> textMoves(String moves, [String start = startFen]) =>
+    [for (final e in makeBoard(moves: moves, start: start).history) e.san];
 
 Score scoreMoves(List<String> recorded, List<String> played) {
   // Check and mate signs depend on the position, not the move, so they don't count
