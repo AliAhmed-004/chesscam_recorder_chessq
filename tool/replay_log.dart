@@ -1,6 +1,6 @@
 // Replays a game log from the app (GameLog) through the tracker, and shows where the model's reading and the
 // recorded game part ways. Usage: dart run tool/replay_log.dart <log file> [--every N] [--truth game.pgn]
-// [--take-back chance] [--turns] [--tolerant] [--take-backs] [--start fen] [--from seconds] [--to seconds]
+// [--thin N] [--take-back chance] [--turns] [--tolerant] [--take-backs] [--start fen] [--from seconds] [--to seconds]
 // With --truth, scores the replay and the app's own Move List against the moves really played.
 import 'dart:io';
 
@@ -68,9 +68,13 @@ void main(List<String> args) {
   var game = TrackedGame(start: start, moves: '');
   var tracker = newTracker();
   var n = 0;
+  // --thin N keeps one used read in N, as if the model read N times less often
+  final thin = args.contains('--thin') ? int.parse(args[args.indexOf('--thin') + 1]) : 1;
+  var kept = 0;
   for (final f in frames) {
     if (f.clock > to) break;
     if (!f.used || f.clock < from) continue;
+    if (kept++ % thin != 0) continue;
     if (tolerant && f.sigma != null && fits.off(f.sigma!)) {
       left++;
       continue;
